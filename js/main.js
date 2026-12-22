@@ -1,0 +1,211 @@
+/* 画面の切り替え・操作・演出の順番。保存は必ず演出より先に行う（途中で閉じても結果は変わらない） */
+(function (NK) {
+  const E = NK.Engine, V = NK.Views, A = NK.Assets, Snd = NK.Sound, FX = NK.FX;
+  const $ = id => document.getElementById(id), sleep = ms => new Promise(r => setTimeout(r, ms));
+  const loaded = NK.Save.load(storage(), Date.now());
+  let S = loaded.state, view = 'home', tab = 'cat', sel = [], daily = false, busy = false, locked = false, saveOk = true, sheet = null, onTap = null, sceneKey = '';
+
+  function storage() { try { return window.localStorage; } catch (e) { return { getItem() { throw e; }, setItem() { throw e; }, removeItem() { } }; } }
+  function save() {
+    if (locked) return;
+    const ok = NK.Save.save(storage(), S);
+    if (!ok && saveOk) toast('この環境ではセーブできません。閉じると進行が消えます');
+    saveOk = ok;
+  }
+  let toastT; function toast(t) { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove('on'), 2600); }
+
+  /* ---- 描画 ---- */
+  function render() {
+    const s = S.season;
+    $('top').innerHTML = V.top(S);
+    $('nav').innerHTML = V.nav(view);
+    let h;
+    if (s && s.result && view === 'home') h = V.result(S);
+    else if (view === 'home') h = s ? V.home(S) : V.title(S, Date.now());
+    else h = { party: () => V.party(S, sel, daily), pack: () => V.pack(S), zukan: () => V.zukan(S, tab), build: () => V.build(S), settings: () => V.settings(S) }[view]();
+    const old = $('scene'); // 猫の歩きが途切れないよう、変化がなければ島の景色は使い回す
+    $('view').innerHTML = h;
+    const box = $('scene');
+    if (box) { const k = V.sceneKey(S); if (old && k === sceneKey) box.replaceWith(old); else { box.innerHTML = V.scene(S); sceneKey = k; } }
+    document.body.dataset.view = s && s.result && view === 'home' ? 'result' : view;
+  }
+  function go(v) { view = v; render(); scrollTo(0, 0); }
+  function open(html, kind) {
+    const m = $('modal'); sheet = kind || 'sheet'; onTap = null;
+    m.innerHTML = `<div class="card ${sheet}" role="dialog" aria-modal="true">${html}</div>`; m.hidden = false; m.classList.remove('shake');
+    $('app').inert = true;
+    const f = m.querySelector('button:not([disabled])'); if (f) f.focus({ preventScroll: true });
+  }
+  function close() { $('modal').hidden = true; $('modal').innerHTML = ''; sheet = null; onTap = null; $('app').inert = false; }
+  const waitTap = () => new Promise(r => { onTap = () => { onTap = null; r(); }; });
+
+  // やりかけのもの（放置報酬・開封待ち・イベント・強化・夜の漁）があれば続きを出す
+  function resume() {
+    if (locked) return;
+    if (S.time.pendingMs > 0 && E.idleReward(S) > 0) return showIdle();
+    if (S.meta.pendingPack) return showPack();
+    const s = S.season, q = s && !s.result && s.queue[0];
+    if (!q) { close(); render(); return; }
+    if (view !== 'home') { view = 'home'; }
+    render();
+    if (q.t === 'event') open(V.event(S, q.id), 'event');
+    if (q.t === 'upgrade') open(V.upgrade(S, q), 'event');
+    if (q.t === 'night') open(V.night(S, q), 'nightc');
+  }
+
+  /* ---- 結果開封 ---- */
+  async function flip(front, rare, combo, label) { // 0.6秒ためてから裏返す
+    open(`<div class="flip" id="flip"><div class="back"><span>🐾</span><small>${label}</small></div><div class="front ${rare}">${front}</div></div><p class="tapto" id="tapto"></p>`, 'reveal');
+    Snd.wait(); await sleep(600);
+    $('flip').classList.add('open'); Snd.reveal(rare, combo); FX.impact(rare); countUp();
+  }
+  function countUp() { // 数字ポップ
+    document.querySelectorAll('.front .amt b').forEach(b => {
+      const to = parseInt(b.textContent, 10); if (!(to > 1)) return;
+      const t0 = performance.now(), f = t => { const k = Math.min(1, (t - t0) / 350); b.textContent = '+' + Math.round(to * k); if (k < 1 && b.isConnected) requestAnimationFrame(f); }; requestAnimationFrame(f);
+    });
+  }
+  async function endFlip() { $('tapto').innerHTML = V.btn('tap', 'つづける'); $('tapto').firstChild.focus({ preventScroll: true }); await waitTap(); }
+  const loveLines = l => (l || []).map(x => `<li>${NK.CAT[x.id].name} 好感度 ${x.add >= 0 ? '+' : ''}${x.add}${x.max ? ' <b>MAX！なかよしスキル解放</b>' : ''}</li>`).join('');
+
+  async function showResult(r) {
+    const name = { fish: '漁', explore: '探索', service: '接客', build: '建築', play: '猫と遊ぶ' }[r.type], big = r.chain;
+    const head = r.facility ? `<p class="rar">${NK.FAC[r.facility].name}が完成！</p>${A.facility(r.facility)}` : r.type === 'play' ? `<p class="rar">なかよし</p><div class="mid">${A.cat(r.love[0].id)}</div>` : `<p class="rar">${V.RES[r.rare]}</p>`;
+    const set = r.setDone && NK.SETS.find(t => t.id === r.setDone);
+    await flip(`<small>${name}</small>${head}<div class="amts">${V.amounts(r.gain)}</div><ul class="notes">${r.notes.map(n => `<li>${n}</li>`).join('')}${loveLines(r.love)}${set ? `<li class="setfx">${set.name}がそろった！ ${set.desc}${r.setNew ? '<br>🎖️開拓の証を獲得（次のシーズンからもずっと有効）' : ''}</li>` : ''}</ul>${r.combo > 1 ? `<p class="combo">コンボ ${r.combo}</p>` : ''}<div id="chain"></div>`,
+      r.rare || (set ? 'big' : 'normal'), r.combo || 1, name);
+    if (big) {
+      for (let i = 0; i < r.chain.length; i++) {
+        await sleep(380); Snd.step(r.combo + 2 + i);
+        $('chain').insertAdjacentHTML('beforeend', `<div class="link"><b>${i + 1}連鎖</b>${V.amounts(r.chain[i])}</div>`);
+      }
+      await sleep(450); Snd.good(); FX.confetti('big');
+      $('chain').insertAdjacentHTML('beforeend', `<div class="link jackp"><b>🌊 伝説の魚群 放出！</b><span class="amt">🐟<b>+${r.jackpot}</b></span></div>`);
+    } else await sleep(250);
+    await endFlip();
+  }
+  async function showEvent(r) {
+    await flip(`<p class="rar">${r.good ? '好結果！' : '結果'}</p><p class="scenario">${r.text}</p><div class="amts">${V.amounts(r.gain)}</div><ul class="notes">${r.notes.map(n => `<li>${n}</li>`).join('')}${loveLines(r.love)}</ul>`, r.good ? 'rare' : 'normal', 1, 'どうなる？');
+    await sleep(250); await endFlip();
+  }
+
+  /* ---- パック開封 ---- */
+  function showPack() {
+    const p = S.meta.pendingPack; A.preload(p.cards.map(c => 'cat_' + c.id));
+    open(`<p class="kicker">出会いパック</p><h2>1枚ずつめくろう</h2><div class="cards">${p.cards.map((_, i) => `<button type="button" class="pc" data-act="flipcard" data-arg="${i}" aria-label="${i + 1}枚目をめくる"><span class="flip"><span class="back"><span>🐾</span></span><span class="front"></span></span></button>`).join('')}</div><div class="foot" id="packfoot">${V.btn('flipall', 'ぜんぶめくる', { cls: 'btn sub' })}</div>`, 'packopen');
+    p.opened.forEach(i => turn(i, true));
+    packDone();
+  }
+  function turn(i, silent) {
+    const p = S.meta.pendingPack, c = p.cards[i], el = document.querySelector(`.pc[data-arg="${i}"]`), r = NK.RARE[c.rare], f = el.querySelector('.front');
+    f.className = 'front ' + r.css;
+    f.innerHTML = `${A.cat(c.id)}<b>${NK.CAT[c.id].name}</b><small>${r.label}</small><em>${c.isNew ? 'はじめて！' : c.points ? `島ポイント+${c.points}` : `覚醒${c.awake}`}</em>${c.pity ? '<small>天井</small>' : ''}`;
+    el.disabled = true; el.querySelector('.flip').classList.add('open');
+    if (silent) return;
+    p.opened.push(i); save();
+    const k = { 3: 'normal', 4: 'rare', 5: 'big', L: 'legend' }[c.rare];
+    Snd.reveal(k, p.opened.length); FX.impact(k);
+  }
+  function packDone() { if (S.meta.pendingPack.opened.length === S.meta.pendingPack.cards.length) $('packfoot').innerHTML = V.btn('packend', '猫たちを迎える'); }
+
+  function showIdle() {
+    const ms = S.time.pendingMs, h = Math.floor(ms / 3600e3), m = Math.floor(ms % 3600e3 / 60e3), full = ms >= NK.CONFIG.idle.capHours * 3600e3;
+    open(`<p class="kicker">おかえり！</p><h2>猫たちが留守番していた</h2><div class="basket">🧺</div><p class="center">${h ? h + '時間' : ''}${m || !h ? m + '分' : ''}ぶんの魚${full ? '（上限）' : ''}</p>${V.btn('claim', 'かごを開ける')}`, 'event');
+  }
+
+  /* ---- 操作 ---- */
+  async function doAct(type, arg) { const r = E.act(S, type, arg); NK.Engine.checkTitles(S); save(); await showResult(r); resume(); }
+  async function dayEnd() {
+    const r = E.endDay(S); save();
+    if (r) { close(); view = 'home'; render(); scrollTo(0, 0); const top = r.rank[0] === 'S'; Snd.reveal(top ? 'legend' : r.rank === 'C' ? 'rare' : 'big', 1); FX.impact(r.special || top ? 'legend' : r.rank === 'C' ? 'rare' : 'big'); if (r.special || r.rank === 'SS') setTimeout(() => FX.confetti('legend'), 900); return; }
+    const d = S.season.morning; if (d) toast(`かぜのおかげで 行動ポイント+1${d.fish ? `・さかな+${d.fish}` : ''}`);
+    resume();
+  }
+  const ACT = {
+    go(v) { if (v === 'rankinfo') return open(V.rankInfo(S)); go(v); },
+    close() { close(); render(); },
+    tap() { },
+    tab(t) { tab = t; render(); },
+    cat(id) { open(V.catSheet(S, id)); },
+    party(d) { daily = d === 'daily'; sel = S.meta.party.filter(id => S.meta.cats[id]); go('party'); },
+    pick(id) { const i = sel.indexOf(id), n = NK.CONFIG.season.partySize; if (i >= 0) sel.splice(i, 1); else if (sel.length < n) sel.push(id); else return toast(`${n}匹までです。先に1匹外してください`); render(); document.querySelector(`[data-act="pick"][data-arg="${id}"]`).focus({ preventScroll: true }); },
+    start() { E.startSeason(S, sel, daily ? { daily: NK.RNG.dateKey(Date.now()) } : {}); save(); go('home'); },
+    unlockstart(id) { E.unlockStart(S, id); save(); Snd.good(); render(); document.querySelector('details').open = true; },
+    pickstart(id) { S.meta.startPick = S.meta.startPick === id ? null : id; save(); render(); document.querySelector('details').open = true; },
+    fish: () => doAct('fish'),
+    service: () => doAct('service'),
+    explore() { open(V.exploreSheet(S)); },
+    goexplore: id => doAct('explore', id),
+    play() { open(V.playSheet(S)); },
+    goplay: id => doAct('play', id),
+    openbuild() { go('build'); },
+    async build(id) { await doAct('build', id); if (!sheet) go('home'); },
+    async choose(i) { const r = E.chooseEvent(S, +i); E.checkTitles(S); save(); await showEvent(r); resume(); },
+    async upgrade(id) { const r = E.pickUpgrade(S, id); save(); Snd.good(); const g = Object.keys(r.gain).map(k => V.ICON[k] + '+' + r.gain[k]).join(' '); toast(`${NK.UP[id].name}：${g || NK.UP[id].desc}`); resume(); },
+    reroll() { E.reroll(S); save(); resume(); },
+    night() { E.startNight(S); save(); resume(); },
+    async cast() {
+      const r = E.castNight(S); E.checkTitles(S); save();
+      open('<div class="wave">🌊</div><p class="center">糸がぐっと引いている……</p>', 'nightc'); Snd.wait(); await sleep(600);
+      if (r.end) { await nightEnd(r); return; }
+      Snd.reveal('rare', r.step * 2); FX.impact('rare'); resume();
+    },
+    async haul() { const r = E.stopNight(S); E.checkTitles(S); save(); await nightEnd(r); },
+    sleep: dayEnd,
+    buy(p) { E.buyPack(S, p); E.checkTitles(S); save(); showPack(); },
+    flipcard(i) { turn(+i); packDone(); },
+    async flipall() { for (let i = 0; i < S.meta.pendingPack.cards.length; i++) if (!S.meta.pendingPack.opened.includes(i)) { turn(i); await sleep(320); } packDone(); },
+    packend() { S.meta.pendingPack = null; save(); resume(); },
+    async claim() {
+      const f = E.claimIdle(S); save();
+      await flip(`<p class="rar">留守番のおみやげ</p><div class="amts">${V.amounts({ fish: f })}</div>${E.seasonLive(S) ? '' : '<ul class="notes"><li>次のシーズンの初期資源に入ります</li></ul>'}`, 'rare', 2, '留守番'); await endFlip(); resume();
+    },
+    closeseason() { E.closeSeason(S); save(); go('home'); },
+    share() { const u = /^https?:/.test(location.protocol) ? '&url=' + encodeURIComponent(location.origin + location.pathname) : ''; window.open('https://twitter.com/intent/tweet?text=' + encodeURIComponent(V.shareText(S)) + u, '_blank', 'noopener'); },
+    async copy() { try { await navigator.clipboard.writeText(V.shareText(S)); toast('コピーしました'); } catch (e) { open(`<h2>シェア文</h2><textarea readonly rows="4">${V.shareText(S)}</textarea>${V.btn('close', '閉じる')}`); } },
+    toggle(k) { S.settings[k] = !S.settings[k]; applySettings(); save(); render(); },
+    reset() { open(`<h2>はじめからやり直す？</h2><p class="center">猫も図鑑もすべて消えます。元には戻せません。</p><div class="foot">${V.btn('close', 'やめる')}${V.btn('doreset', 'すべて消す', { cls: 'btn danger' })}</div>`); },
+    doreset() { S = E.newState(Date.now()); S.settings.calm = matchMedia('(prefers-reduced-motion: reduce)').matches; applySettings(); save(); close(); sceneKey = ''; go('home'); },
+    reload() { location.reload(); },
+  };
+  async function nightEnd(r) {
+    if (r.storm) { Snd.storm(); FX.storm(); } else { Snd.reveal(r.mult >= 3 ? 'big' : 'rare', 2); FX.confetti(r.mult >= 3 ? 'big' : 'rare'); }
+    open(`<div class="wave">${r.storm ? '⛈️' : '🌅'}</div><h2>${r.storm ? '嵐だ！' : r.auto ? 'これ以上は積めない大漁！' : '持ち帰った！'}</h2><div class="amts">${V.amounts({ fish: r.fish })}</div><p class="center">${r.storm ? `逃げた🐟${r.lost}は「伝説の魚群」へ（積立 +${r.pooled}）${E.mods(S).guard ? '<br>うみのぬしが舟を守ってくれた' : ''}` : '×' + r.mult + ' で確定'}</p>${V.btn('tap', 'つづける')}`, 'nightc');
+    await waitTap(); resume();
+  }
+
+  document.addEventListener('click', async ev => {
+    const b = ev.target.closest('[data-act]'); if (!b || b.disabled) return;
+    if (b.dataset.act === 'tap') { Snd.tap(); if (onTap) onTap(); return; }
+    if (busy) return;
+    if (locked && b.dataset.act !== 'reload') return;
+    busy = true; Snd.tap();
+    try { await ACT[b.dataset.act](b.dataset.arg); } catch (e) { console.error(e); toast('うまくいきませんでした。もう一度どうぞ'); resume(); } finally { busy = false; }
+  });
+  document.addEventListener('pointerdown', () => Snd.unlock(), { passive: true });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheet === 'sheet' && !busy) { close(); render(); } });
+
+  /* ---- 時間・タブ ---- */
+  function beat() { // 開いたまま端末がスリープした場合も、ここで経過時間を拾う
+    if (locked) return;
+    E.accrueIdle(S, Date.now()); save();
+    if (!busy && !sheet && !document.hidden && S.time.pendingMs > 0) resume();
+  }
+  setInterval(beat, 30000);
+  document.addEventListener('visibilitychange', beat);
+  addEventListener('pagehide', beat);
+  addEventListener('storage', e => { // 2つのタブで遊ぶと上書きし合うため、古いほうを止める
+    if (e.key !== NK.Save.KEY || locked) return;
+    locked = true; open(`<h2>別のタブで遊んでいます</h2><p class="center">このタブは止めました。ここで続けるには読み込み直してください。</p>${V.btn('reload', '読み込み直す')}`, 'event');
+  });
+  function applySettings() { Snd.set(S.settings.sound); FX.setCalm(S.settings.calm); }
+
+  if (loaded.status !== 'ok') S.settings.calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  applySettings();
+  E.accrueIdle(S, Date.now()); save();
+  if (loaded.status === 'broken') toast('セーブを読めなかったので、新しく始めます（元のデータは退避しました）');
+  NK.debug = () => S; // 検証用
+  render(); resume();
+  const own = () => Object.keys(S.meta.cats).map(id => 'cat_' + id);
+  A.preload(['bg_day', 'bg_sunset', 'bg_night', ...own(), ...NK.FACILITIES.map(f => 'fac_' + f.id)]);
+})(globalThis.NK = globalThis.NK || {});
