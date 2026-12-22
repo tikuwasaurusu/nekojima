@@ -14,25 +14,51 @@
   function top(S) {
     const s = S.season;
     const cells = s ? [['fish', s.fish], ['shell', S.meta.shells], ['wood', s.wood], ['stone', s.stone], ['cloth', s.cloth]] : [['shell', S.meta.shells], ['points', S.meta.points]];
-    return cells.map(([k, v]) => `<span class="res" title="${NAME[k] || '島ポイント'}"><i>${ICON[k] || '🏝️'}</i>${v.toLocaleString()}</span>`).join('');
+    return cells.map(([k, v]) => `<span class="res" title="${NAME[k] || '島ポイント'}"><i>${ICON[k] || '🏝️'}</i>${v.toLocaleString()}</span>`).join('') + `<button type="button" class="snd${S.settings.sound ? '' : ' off'}" data-act="toggle" data-arg="sound" aria-label="音は${S.settings.sound ? 'オン。押すとオフ' : 'オフ。押すとオン'}"><i>${S.settings.sound ? '🔊' : '🔇'}</i>音${S.settings.sound ? 'ON' : 'OFF'}</button>`;
   }
+  const SOUND = { on: 'いまは音が鳴る状態です', wait: '画面をタップすると音が有効になります', off: '音はオフです' };
   function nav(view) {
     return [['home', '🏝️', '島'], ['pack', '🎁', 'パック'], ['zukan', '📖', '図鑑'], ['build', '🔨', '建築'], ['settings', '⚙️', '設定']]
       .map(([id, i, t]) => `<button type="button" data-act="go" data-arg="${id}"${view === id ? ' aria-current="page"' : ''}><i>${i}</i>${t}</button>`).join('');
   }
 
   function goals(S) {
-    return `<section class="goals" aria-label="あと少し">${E.goals(S).map(g => {
+    return `<section class="goals" aria-label="あと少し">${E.goals(S).filter(g => g.kind !== 'rank').map(g => { // ランクは上の目標表示に出している
       let icon, text;
       if (g.kind === 'facility') { icon = '🔨'; text = g.done ? '施設をすべて建てた！' : Object.keys(g.lack).length ? `${NK.FAC[g.id].name}まで あと ${lackText(g.lack)}` : `${NK.FAC[g.id].name}を建てられる！`; }
-      if (g.kind === 'rank') { icon = '🏅'; text = g.done ? 'ランクSSに到達中！' : `ランク${g.next}まで あと ${g.lack}（いま${g.now}）`; }
       if (g.kind === 'cat') {
         icon = '🐱';
         const near = !g.lackFish || !g.lackShells ? 'パックを開けられる！' : `次のパックまで ${S.season ? `🐟${g.lackFish} か ` : ''}🐚${g.lackShells}`;
         text = (g.done ? '猫コンプリート！ ' : '') + `${near}<small>★5以上まで最大${g.pity5}枚・伝説まで最大${g.pityL}枚</small>`;
       }
-      return `<button type="button" data-act="go" data-arg="${{ facility: 'build', rank: 'rankinfo', cat: 'pack' }[g.kind]}"><i>${icon}</i><span>${text}</span>${bar(g.rate, g.rate >= 1 ? 'full' : '')}</button>`;
+      return `<button type="button" data-act="go" data-arg="${{ facility: 'build', cat: 'pack' }[g.kind]}"><i>${icon}</i><span>${text}</span>${bar(g.rate, g.rate >= 1 ? 'full' : '')}</button>`;
     }).join('')}</section>`;
+  }
+
+  // 目標：祭りまでの日数・いまの評価・次のランクまで
+  function goalBox(S) {
+    const g = E.goal(S);
+    return `<button type="button" class="goal" data-act="go" data-arg="rankinfo" aria-label="目標。押すと評価のくわしい説明"><span>🎆 祭りまで <b>${g.days ? `あと${g.days}日` : '今夜！'}</b></span><span>いまの評価 <b>${g.score.toLocaleString()}</b></span>${bar(g.rate, g.next ? '' : 'full')}<small>${g.next ? `いまランク${g.rank}・${g.next}まで あと${g.lack.toLocaleString()}` : 'ランクSS！最高ランク'}</small></button>`;
+  }
+  // 次にやること：1つだけ。押すとその操作へ進む
+  function hintBox(S) {
+    const h = E.hint(S), f = h.id && NK.FAC[h.id].name;
+    const [text, act, arg] = {
+      start: ['「シーズンを始める」で30日の島づくりへ', 'party'],
+      build: [`${f}が建てられます`, 'go', 'build'],
+      packShell: ['きらめき貝で出会いパックが開けられます', 'go', 'pack'],
+      packFish: ['さかなで出会いパックが開けられます', 'go', 'pack'],
+      serviceNext: [`次の接客は人気×${h.mul}。いま接客がお得です`, 'service'],
+      exploreNext: [`次の探索は素材×${h.mul}。いま探索がお得です`, 'explore'],
+      request: ['依頼に合う猫がいます。接客で🐚をもらおう', 'service'],
+      service: ['接客で人気を集めて、評価を上げよう', 'service'],
+      explore: [`探索で「${f}」の素材を集めよう`, 'explore'],
+      fish: [`漁で「${f}」の費用を集めよう`, 'fish'],
+      evening: ['夜の漁でもうひと稼ぎ。眠れば次の日へ', 'night'],
+      sleep: ['今日はおしまい。眠って次の日へ', 'sleep'],
+      festival: ['いよいよ島びらき祭！ 結果を見よう', 'sleep'],
+    }[h.kind];
+    return btn(act, `<i>💡</i><span><small>次にやること</small>${text}</span><b>›</b>`, { cls: 'hint', arg });
   }
 
   // 施設を島のどこに置くか（左%, 下%）。GPT背景（昼・夕・夜で共通の構図）の草地と砂浜に合わせた位置
@@ -56,15 +82,16 @@
     if (S.meta.legendUp) chips.push('次のパック 伝説' + pct(NK.Gacha.rates(S.meta).L));
     const play = s.party.some(id => S.meta.cats[id].love < K.play.max);
     const a = (act, icon, name, note, off) => btn(act, `<i>${icon}</i><b>${name}</b><small>${note}</small>`, { cls: 'act ' + act, off });
-    return `<section class="day"><div><b>${s.day}</b><small>/${K.season.days}日</small>${s.daily ? '<em class="tag">今日の島</em>' : ''}</div>
+    return `${goalBox(S)}<section class="day"><div><b>${s.day}</b><small>/${K.season.days}日</small>${s.daily ? '<em class="tag">今日の島</em>' : ''}</div>
 <div class="ap" aria-label="行動ポイント 残り${s.ap}">${Array.from({ length: Math.max(K.season.ap, s.ap) }, (_, i) => `<i class="${i < s.ap ? 'on' : ''}"></i>`).join('')}</div>
 <div class="wx">${t.weather.icon} ${t.weather.name}<small>${t.weather.desc}</small></div></section>
 <p class="cus${hit ? ' hit' : ''}">${t.customer.icon} ${t.customer.special ? '<em class="sp">特別</em>' : ''}${t.customer.name}の依頼：<b>「${t.customer.tag}」の猫</b>${hit ? '<em>編成中！</em>' : ''}</p>
 <section class="scene" id="scene"></section>
+${chips.length ? `<div class="chipbox"><div class="chips">${chips.map(c => `<span>${c}</span>`).join('')}</div></div>` : ''}
 <div class="jack">🌊 伝説の魚群 <b>${s.jackpot.toLocaleString()}</b><small>大発見で放出</small></div>
-${chips.length ? `<div class="chips">${chips.map(c => `<span>${c}</span>`).join('')}</div>` : ''}
-${s.ap > 0 ? `<section class="acts">${a('fish', '🎣', '漁', 'さかな')}${a('explore', '🧭', '探索', '素材')}${a('service', '🍵', '接客', '人気')}${a('openbuild', '🔨', '建築', '施設')}${a('play', '🧶', '猫と遊ぶ', play ? '好感度' : '全員MAX', !play)}</section>`
-      : `<section class="acts night"><p>${last ? 'いよいよ島びらき祭。' : '日が暮れた。夜はどうする？'}</p>${btn('night', '<i>🌙</i><b>夜の漁</b><small>' + (s.nightDone ? '今夜はもう出た' : '欲張り挑戦') + '</small>', { cls: 'act nightb', off: s.nightDone })}${btn('sleep', last ? '<i>🎆</i><b>島びらき祭へ</b><small>結果発表</small>' : '<i>💤</i><b>眠る</b><small>次の日へ</small>', { cls: 'act sleep' })}</section>`}
+${hintBox(S)}
+${s.ap > 0 ? `<section class="acts">${a('fish', '🎣', '漁', 'さかなが手に入る')}${a('explore', '🧭', '探索', '素材が手に入る')}${a('service', '🍵', '接客', '人気が上がる')}${a('openbuild', '🔨', '建築', '施設を建てて島を強く')}${a('play', '🧶', '猫と遊ぶ', play ? '好感度UPで特技が強く' : '全員MAX', !play)}</section>`
+      : `<section class="acts night"><p>${last ? 'いよいよ島びらき祭。' : '日が暮れた。夜はどうする？'}</p>${btn('night', '<i>🌙</i><b>夜の漁</b><small>' + (s.nightDone ? '今夜はもう出た' : 'さかなを増やす賭け') + '</small>', { cls: 'act nightb', off: s.nightDone })}${btn('sleep', last ? '<i>🎆</i><b>島びらき祭へ</b><small>結果発表</small>' : '<i>💤</i><b>眠る</b><small>次の日へ</small>', { cls: 'act sleep' })}</section>`}
 ${goals(S)}`;
   }
 
@@ -74,6 +101,7 @@ ${goals(S)}`;
     return `<section class="title"><div class="hero">${A.bg('bg_day')}<h1>ねこじま<br>開拓記</h1>${m.party.map((id, i) => `<span class="walk w${i}">${A.cat(id)}</span>`).join('')}${proofs(S)}</div>
 <p class="lead">無人島に流れ着いた猫たちと、島をひらこう。<br>30日後は「島びらき祭」。</p>
 ${bonus ? `<p class="bonus">次のシーズンの初期ボーナス <b>${bonus}</b></p>` : ''}
+${hintBox(S)}
 ${btn('party', 'シーズンを始める', { cls: 'btn big' })}
 ${btn('party', `今日の島 <small>${d.slice(5).replace('-', '/')}・天気と客が全員共通${m.dailyDone >= d ? '（報酬は受け取り済み）' : `・完走で🐚${K.dailyShells}`}</small>`, { cls: 'btn sub', arg: 'daily' })}
 <dl class="stats"><div><dt>猫</dt><dd>${own}/${NK.CATS.length}</dd></div><div><dt>最高評価</dt><dd>${m.stats.bestScore.toLocaleString()}</dd></div><div><dt>シーズン</dt><dd>${m.stats.seasons}</dd></div><div><dt>二周目</dt><dd>${m.rebirth ? '解放' : `A以上 ${Math.min(m.aCount, K.rebirth.need)}/${K.rebirth.need}`}</dd></div></dl>
@@ -141,8 +169,8 @@ ${m.legendUp ? '<p class="note"><b>次の1パックだけ、イベントの効�
 
   function settings(S) {
     const sw = (k, t, d) => `<button type="button" class="switch" role="switch" aria-checked="${S.settings[k]}" data-act="toggle" data-arg="${k}"><span>${t}<small>${d}</small></span><i></i></button>`;
-    return `<h2>設定</h2><section class="panel">${sw('sound', '効果音', 'その場で合成した音を鳴らします')}${sw('calm', '演出をひかえめに', '光とゆれ・振動を止め、紙吹雪を減らします')}</section>
-<section class="panel"><h3>遊びかた</h3><ul class="note"><li>1シーズンは30日、1日に3回行動できます。</li><li>漁でさかな、探索で素材、接客で人気。施設を3つそろえるとセット効果が出て、「開拓の証」として次のシーズンからも続きます。</li><li>5日ごとに島の強化を1つ選びます。</li><li>夜の漁は、嵐にあうとその夜の分が半分に。いつでも持ち帰れます。</li><li>猫・図鑑・称号・島ポイント・きらめき貝は次のシーズンに残ります。</li><li>遊んでいない間も猫が魚をとります（最大${K.idle.capHours}時間分）。</li></ul>${btn('go', '評価と確率を見る', { cls: 'btn sub', arg: 'rankinfo' })}</section>
+    return `<h2>設定</h2><section class="panel">${sw('sound', '効果音', '結果やタップの音。画面右上のボタンでも切り替えられます')}<p class="note"><span id="sndstate" role="status"></span></p>${btn('soundtest', '音をためす', { cls: 'btn sub', off: !S.settings.sound })}<p class="note">聞こえないときは、端末の音量を上げてください。オンの間は、ほかのアプリの音楽が止まることがあります。</p>${sw('calm', '演出をひかえめに', '光とゆれ・振動を止め、紙吹雪を減らします')}</section>
+<section class="panel"><h3>遊びかた</h3><ul class="note"><li>1シーズンは30日、1日に3回行動できます。</li><li>漁でさかな、探索で素材、接客で人気。施設を3つそろえるとセット効果が出て、「開拓の証」として次のシーズンからも続きます。</li><li>5日ごとに島の強化を1つ選びます。</li><li>夜の漁は、嵐にあうとその夜の分が半分に。いつでも持ち帰れます。</li><li>猫・図鑑・称号・島ポイント・きらめき貝は次のシーズンに残ります。</li><li>遊んでいない間も猫が魚をとります（最大${K.idle.capHours}時間分）。</li></ul>${btn('replay', 'はじめての案内をもう一度見る', { cls: 'btn sub' })}${btn('go', '評価と確率を見る', { cls: 'btn sub', arg: 'rankinfo' })}</section>
 <section class="panel"><h3>セーブ</h3><p class="note">この端末のブラウザに自動で保存されます。ブラウザのデータを消すと、セーブも消えます。</p>${btn('reset', 'はじめからやり直す', { cls: 'btn danger' })}</section>`;
   }
   function rankInfo(S) {
@@ -170,6 +198,16 @@ ${btn('closeseason', '次のシーズンへ', { cls: 'btn big' })}</section>`;
   }
 
   /* ---- 重ねて出す画面 ---- */
+  function guide(S, n, replay) {
+    const q = K.rank, P = [
+      ['30日後の「島びらき祭」をめざそう', `<div class="gcats">${['maru', 'sora', 'mugi'].map(id => A.cat(id)).join('')}</div>`, '猫たちと無人島を育てるゲームです。<b>30日</b>で、どれだけにぎやかな島にできるかな？'],
+      ['1日に3回、行動できる', `<div class="gdots"><i></i><i></i><i></i></div>`, '<b>漁</b>・<b>探索</b>・<b>接客</b>などから選びます。3回使うと日が暮れて、眠ると次の日です。'],
+      ['集めて、建てて、猫を迎える', `<ul class="gflow"><li>🐟 さかな ＋ 🪵 素材 → <b>施設を建てる</b></li><li>🐟 さかな か 🐚 貝 → <b>新しい猫を迎える</b></li><li>🍵 接客 → <b>人気が上がる</b></li></ul>`, '施設と猫がふえるほど、もらえる量がふえていきます。'],
+      ['祭りの評価でランクが決まる', `<div class="granks">${['C', 'B', 'A', 'S', 'SS'].map(r => `<span><b>${r}</b><small>${r === 'C' ? '〜' : q[r].toLocaleString()}</small></span>`).join('')}</div>`, '評価は<b>人気</b>と<b>島レベル</b>で上がります。迷ったら、画面の<b>💡次にやること</b>を見てください。'],
+    ], last = n === P.length - 1, [h, art, text] = P[n];
+    return `<p class="kicker">はじめての案内 ${n + 1}/${P.length}</p><h2>${h}</h2>${art}<p class="scenario">${text}</p>${btn(last ? 'guidestart' : 'guidenext', last ? (replay || S.season ? 'わかった！' : '島づくりを始める') : 'つぎへ')}
+<div class="gfoot">${n ? btn('guideback', '‹ もどる', { cls: 'link' }) : '<span></span>'}${btn('toggle', S.settings.sound ? '🔊 音ON' : '🔇 音OFF', { cls: 'link', arg: 'sound' })}${last ? '<span></span>' : btn('guideskip', 'スキップ', { cls: 'link' })}</div>`;
+  }
   const exploreSheet = S => `<h2>どこを探索する？</h2><div class="areas">${E.areas(S).map(a => a.open ? btn('goexplore', `<i>${a.icon}</i><b>${a.name}</b><small>${a.desc}</small>`, { cls: 'area', arg: a.id }) : `<div class="area un"><i>${a.icon}</i><b>？？？</b><small>あと${a.left}回の探索で発見</small></div>`).join('')}</div>${btn('close', 'やめる', { cls: 'btn sub' })}`;
   const playSheet = S => `<h2>だれと遊ぶ？</h2><div class="grid three">${S.season.party.map(id => { const l = S.meta.cats[id].love, max = l >= K.play.max; return `<button type="button" class="cell" data-act="goplay" data-arg="${id}"${max ? ' disabled' : ''}>${A.cat(id)}<span class="cname">${NK.CAT[id].name}</span>${bar(l / K.play.max)}<small>${max ? 'MAX' : l + '/' + K.play.max}</small></button>`; }).join('')}</div>${btn('close', 'やめる', { cls: 'btn sub' })}`;
   function event(S, id) {
@@ -187,5 +225,5 @@ ${btn('closeseason', '次のシーズンへ', { cls: 'btn big' })}</section>`;
 <div class="foot col">${btn('cast', '🎣 もう一投')}${btn('haul', `🐟${v} を持ち帰る`, { cls: 'btn sub' })}</div>`;
   }
 
-  NK.Views = { top, nav, home, title, party, pack, zukan, catSheet, build, settings, rankInfo, result, shareText, scene, sceneKey, exploreSheet, playSheet, event, upgrade, night, amounts, btn, awake, RES, ICON, NAME };
+  NK.Views = { SOUND, guide, top, nav, home, title, party, pack, zukan, catSheet, build, settings, rankInfo, result, shareText, scene, sceneKey, exploreSheet, playSheet, event, upgrade, night, amounts, btn, awake, RES, ICON, NAME };
 })(globalThis.NK = globalThis.NK || {});

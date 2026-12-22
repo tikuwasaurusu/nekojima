@@ -18,6 +18,7 @@
   function render() {
     const s = S.season;
     $('top').innerHTML = V.top(S);
+    if (view === 'settings') setTimeout(() => { const e = $('sndstate'); if (e) e.textContent = V.SOUND[Snd.state()]; }, 300);
     $('nav').innerHTML = V.nav(view);
     let h;
     if (s && s.result && view === 'home') h = V.result(S);
@@ -45,13 +46,18 @@
     if (S.time.pendingMs > 0 && E.idleReward(S) > 0) return showIdle();
     if (S.meta.pendingPack) return showPack();
     const s = S.season, q = s && !s.result && s.queue[0];
-    if (!q) { close(); render(); return; }
+    if (!q) { close(); render(); if (!S.meta.guided) guide(0); return; }
     if (view !== 'home') { view = 'home'; }
     render();
     if (q.t === 'event') open(V.event(S, q.id), 'event');
     if (q.t === 'upgrade') open(V.upgrade(S, q), 'event');
     if (q.t === 'night') open(V.night(S, q), 'nightc');
   }
+
+  /* ---- はじめての案内（最後まで見るか、スキップしたら、もう出さない） ---- */
+  let step = 0, replay = false;
+  function guide(n) { step = n; open(V.guide(S, n, replay), 'guide'); }
+  function guideDone() { S.meta.guided = true; replay = false; save(); close(); }
 
   /* ---- 結果開封 ---- */
   async function flip(front, rare, combo, label) { // 0.6秒ためてから裏返す
@@ -125,6 +131,12 @@
     go(v) { if (v === 'rankinfo') return open(V.rankInfo(S)); go(v); },
     close() { close(); render(); },
     tap() { },
+    guidenext() { guide(step + 1); },
+    guideback() { guide(step - 1); },
+    guideskip() { guideDone(); render(); },
+    guidestart() { const first = !replay && !S.season; guideDone(); if (first) E.startSeason(S, S.meta.party, {}); save(); go('home'); }, // 最初は3匹しかいないので、選ぶ画面を挟まずに始める
+    replay() { replay = true; guide(0); },
+    soundtest() { Snd.unlock(); Snd.good(); setTimeout(() => toast(V.SOUND[Snd.state()]), 400); },
     tab(t) { tab = t; render(); },
     cat(id) { open(V.catSheet(S, id)); },
     party(d) { daily = d === 'daily'; sel = S.meta.party.filter(id => S.meta.cats[id]); go('party'); },
@@ -163,9 +175,9 @@
     closeseason() { E.closeSeason(S); save(); go('home'); },
     share() { const u = /^https?:/.test(location.protocol) ? '&url=' + encodeURIComponent(location.origin + location.pathname) : ''; window.open('https://twitter.com/intent/tweet?text=' + encodeURIComponent(V.shareText(S)) + u, '_blank', 'noopener'); },
     async copy() { try { await navigator.clipboard.writeText(V.shareText(S)); toast('コピーしました'); } catch (e) { open(`<h2>シェア文</h2><textarea readonly rows="4">${V.shareText(S)}</textarea>${V.btn('close', '閉じる')}`); } },
-    toggle(k) { S.settings[k] = !S.settings[k]; applySettings(); save(); render(); },
+    toggle(k) { S.settings[k] = !S.settings[k]; if (k === 'sound') { Snd.set(S.settings.sound); toast(S.settings.sound ? '🔊 音をオンにしました' : '🔇 音をオフにしました'); } FX.setCalm(S.settings.calm); save(); render(); if (sheet === 'guide') guide(step); },
     reset() { open(`<h2>はじめからやり直す？</h2><p class="center">猫も図鑑もすべて消えます。元には戻せません。</p><div class="foot">${V.btn('close', 'やめる')}${V.btn('doreset', 'すべて消す', { cls: 'btn danger' })}</div>`); },
-    doreset() { S = E.newState(Date.now()); S.settings.calm = matchMedia('(prefers-reduced-motion: reduce)').matches; applySettings(); save(); close(); sceneKey = ''; go('home'); },
+    doreset() { S = E.newState(Date.now()); S.settings.calm = matchMedia('(prefers-reduced-motion: reduce)').matches; applySettings(); save(); close(); sceneKey = ''; go('home'); resume(); },
     reload() { location.reload(); },
   };
   async function nightEnd(r) {
@@ -182,7 +194,8 @@
     busy = true; Snd.tap();
     try { await ACT[b.dataset.act](b.dataset.arg); } catch (e) { console.error(e); toast('うまくいきませんでした。もう一度どうぞ'); resume(); } finally { busy = false; }
   });
-  document.addEventListener('pointerdown', () => Snd.unlock(), { passive: true });
+  // どこをタップしても音を有効にする。理由は sound.js の unlock を参照（pointerdown では iPhone で鳴らない）
+  for (const t of ['touchend', 'click', 'keydown']) document.addEventListener(t, Snd.unlock, { capture: true, passive: true });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheet === 'sheet' && !busy) { close(); render(); } });
 
   /* ---- 時間・タブ ---- */
@@ -198,7 +211,7 @@
     if (e.key !== NK.Save.KEY || locked) return;
     locked = true; open(`<h2>別のタブで遊んでいます</h2><p class="center">このタブは止めました。ここで続けるには読み込み直してください。</p>${V.btn('reload', '読み込み直す')}`, 'event');
   });
-  function applySettings() { Snd.set(S.settings.sound); FX.setCalm(S.settings.calm); }
+  function applySettings() { Snd.init(S.settings.sound); FX.setCalm(S.settings.calm); }
 
   if (loaded.status !== 'ok') S.settings.calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   applySettings();

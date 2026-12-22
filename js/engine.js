@@ -13,7 +13,7 @@
       meta: {
         cats, party: K.starters.slice(), shells: K.start.firstShells, points: 0, rebirth: 0, aCount: 0,
         gacha: { since5: 0, sinceL: 0 }, legendUp: 0, packRng: R.hash('pack-' + seed), pendingPack: null,
-        events: {}, facilities: {}, sets: {}, startFacilities: [], startPick: null, titles: [], dailyDone: '',
+        events: {}, facilities: {}, sets: {}, startFacilities: [], startPick: null, titles: [], guided: false, dailyDone: '',
         ranks: { SS: 0, S: 0, A: 0, B: 0, C: 0 }, nextBonus: { fish: 0, shells: 0 }, stashFish: 0,
         stats: { packs: 0, seasons: 0, bestScore: 0, bestNight: 0, jackpots: 0 },
       },
@@ -419,9 +419,31 @@
     return out;
   }
 
+  /* ホーム上部の目標：祭りまでの日数、いまの評価、次のランクまでの不足 */
+  function goal(S) {
+    const s = S.season, sc = score(s), rank = rankOf(sc), next = { C: 'B', B: 'A', A: 'S', S: 'SS' }[rank] || null;
+    return { days: K.season.days - s.day, score: sc, rank, next, lack: next ? K.rank[next] - sc : 0, rate: next ? sc / K.rank[next] : 1 };
+  }
+  /* 「次にやること」を1つだけ選ぶ。上にあるものほど優先 */
+  function hint(S) {
+    const s = S.season, shells = S.meta.shells >= packPrice(S).shells;
+    if (!seasonLive(S)) return shells ? { kind: 'packShell' } : { kind: 'start' };
+    if (s.ap === 0) return { kind: s.day >= K.season.days ? 'festival' : s.nightDone ? 'sleep' : 'evening' };
+    const g = goals(S)[0], end = s.day >= K.season.days - 2;
+    if (!g.done && !Object.keys(g.lack).length) return { kind: 'build', id: g.id };
+    if (shells) return { kind: 'packShell' };
+    if ((g.done || end) && s.fish >= K.pack.fish) return { kind: 'packFish' };
+    if (s.buff.serviceNext > 1) return { kind: 'serviceNext', mul: s.buff.serviceNext };
+    if (s.buff.exploreNext > 1 && !end) return { kind: 'exploreNext', mul: s.buff.exploreNext };
+    if (matches(S).length && !s.requestDone) return { kind: 'request' };
+    if (g.done || end || s.ap === 1) return { kind: 'service' }; // 1日の最後の1回は評価に使う
+    const mat = Object.keys(g.lack).filter(k => k !== 'fish');
+    return mat.length ? { kind: 'explore', id: g.id, lack: Object.fromEntries(mat.map(k => [k, g.lack[k]])) } : { kind: 'fish', id: g.id, lack: g.lack };
+  }
+
   NK.Engine = {
     newState, mods, catPower, nightGrow, lossRate, rareRate, packPrice, startSeason, makeEnv, today, matches, rates, canAct, act, areas, buildCost, shortage, affordable,
     canChoose, chooseEvent, startNight, castNight, stopNight, nightMax, stormRate, nightValue, endDay, reroll, rerollCost, pickUpgrade,
-    level, score, rankOf, doneSets, checkTitles, closeSeason, seasonLive, buyPack, unlockStart, accrueIdle, idleReward, claimIdle, goals,
+    level, score, rankOf, doneSets, checkTitles, closeSeason, seasonLive, buyPack, unlockStart, accrueIdle, idleReward, claimIdle, goals, goal, hint,
   };
 })(globalThis.NK = globalThis.NK || {});

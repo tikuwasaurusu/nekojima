@@ -1,6 +1,6 @@
 /* セーブ。形を変えたら SAVE_VERSION を上げ、MIGRATE[旧版] に変換を書く */
 (function (NK) {
-  NK.SAVE_VERSION = 3;
+  NK.SAVE_VERSION = 4;
   const KEY = 'nekojima-save', BAD = 'nekojima-save-broken';
   const MIGRATE = {
     1: s => { // 開拓の証（セットの永続化）を追加。遊んでいる途中のシーズンでそろっている分は認める
@@ -9,6 +9,7 @@
       s.v = 2; return s;
     },
     2: s => { s.meta.ranks.SS = 0; s.v = 3; return s; }, // ランクSSを追加
+    3: s => { s.meta.guided = !!(s.season || s.meta.stats.seasons || s.meta.stats.packs); s.v = 4; return s; }, // はじめての案内。もう遊んでいる人には出さない
   };
   const valid = s => !!(s && s.meta && s.meta.cats && s.meta.gacha && s.settings && s.time && Number.isFinite(s.time.lastSeen));
   function parse(text) {
