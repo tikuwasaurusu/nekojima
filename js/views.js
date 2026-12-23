@@ -70,25 +70,18 @@
     }).join('')}</div>`;
   }
 
-  // 施設を島のどこに置くか（左%, 下%）。GPT背景（昼・夕・夜で共通の構図）の草地と砂浜に合わせた位置
-  const SPOT = { pier: [11, 14], market: [25, 24], lighthouse: [90, 34], hammock: [77, 22], cafe: [38, 40], onsen: [62, 40], watchtower: [27, 56], cave: [46, 62], balloon: [66, 62] };
   // 開拓の証：一度そろえたセット（ずっと有効）
   const proofs = S => { const l = NK.SETS.filter(t => S.meta.sets[t.id]); return l.length ? `<div class="proof" aria-label="開拓の証">🎖️${l.map(t => `<span>${t.name.replace('セット', '')}</span>`).join('')}</div>` : ''; };
-  function scene(S) {
-    const s = S.season, bg = s.ap >= 2 ? 'bg_day' : s.ap === 1 ? 'bg_sunset' : 'bg_night';
-    return A.bg(bg) + s.facilities.map(id => `<span class="spot" style="left:${SPOT[id][0]}%;bottom:${SPOT[id][1]}%" title="${NK.FAC[id].name}">${A.facility(id)}</span>`).join('')
-      + s.party.map((id, i) => `<span class="walk w${i}">${A.cat(id)}</span>`).join('') + proofs(S);
-  }
-  const sceneKey = S => { const s = S.season; return [Object.keys(S.meta.sets), Math.min(2, s.ap), s.facilities, s.party].join('|'); };
+  const scene = S => NK.Island.scene(S, proofs(S)), sceneKey = NK.Island.sceneKey;
 
   function home(S) {
     const s = S.season, t = E.today(s), hit = E.matches(S).length > 0, b = s.buff, last = s.day >= K.season.days;
     const chips = [];
-    if (b.exploreNext > 1) chips.push('次の探索 ×' + b.exploreNext);
-    if (b.serviceNext > 1) chips.push('次の接客 ×' + b.serviceNext);
-    if (b.nightMul > 1) chips.push('次の夜の漁 ×' + b.nightMul);
-    if (b.buildOff) chips.push('次の建築 ' + pct(b.buildOff, 0) + '引き');
-    if (S.meta.legendUp) chips.push('次のパック 伝説' + pct(NK.Gacha.rates(S.meta).L));
+    if (b.exploreNext > 1) chips.push(['次の探索', '🧭×' + b.exploreNext]);
+    if (b.serviceNext > 1) chips.push(['次の接客', '🍵×' + b.serviceNext]);
+    if (b.nightMul > 1) chips.push(['次の夜の漁', '🌙×' + b.nightMul]);
+    if (b.buildOff) chips.push(['次の建築', '🔨-' + pct(b.buildOff, 0)]);
+    if (S.meta.legendUp) chips.push(['次のパックの伝説率', '🎁' + pct(NK.Gacha.rates(S.meta).L)]);
     const play = s.party.some(id => S.meta.cats[id].love < K.play.max);
     const a = (act, icon, name, note, off) => btn(act, `<i>${icon}</i><b>${name}</b><small>${note}</small>`, { cls: 'act ' + act, off });
     return `${goalBox(S)}<section class="day"><div><b>${s.day}</b><small>/${K.season.days}日</small>${s.daily ? '<em class="tag">今日の島</em>' : ''}</div>
@@ -96,8 +89,7 @@
 <div class="wx">${t.weather.icon} ${t.weather.name}<small>${t.weather.desc}</small></div></section>
 <p class="cus${hit ? ' hit' : ''}">${t.customer.icon} ${t.customer.special ? '<em class="sp">特別</em>' : ''}${t.customer.name}の依頼：<b>「${t.customer.tag}」の猫</b>${hit ? '<em>編成中！</em>' : ''}</p>
 <section class="scene" id="scene"></section>
-${chips.length ? `<div class="chipbox"><div class="chips">${chips.map(c => `<span>${c}</span>`).join('')}</div></div>` : ''}
-<div class="jack">🌊 伝説の魚群 <b>${s.jackpot.toLocaleString()}</b><small>大発見で放出</small></div>
+<div class="jack">🌊 ${chips.length > 2 ? '魚群' : '伝説の魚群'} <b>${s.jackpot.toLocaleString()}</b>${chips.length ? `<span class="chips">${chips.length < 3 ? '次の' : ''}${chips.map(c => `<span role="img" aria-label="${c[0]} ${c[1]}" title="${c[0]}">${c[1]}</span>`).join('')}</span>` : '<small>大発見で放出</small>'}</div>
 ${hintBox(S)}
 ${s.ap > 0 ? `<section class="acts">${a('fish', '🎣', '漁', 'さかなが手に入る')}${a('explore', '🧭', '探索', '素材が手に入る')}${a('service', '🍵', '接客', '人気が上がる')}${a('openbuild', '🔨', '建築', '施設を建てて島を強く')}${a('play', '🧶', '猫と遊ぶ', play ? '好感度UPで特技が強く' : '全員MAX', !play)}</section>`
       : `<section class="acts night"><p>${last ? 'いよいよ島びらき祭。' : '日が暮れた。夜はどうする？'}</p>${btn('night', '<i>🌙</i><b>夜の漁</b><small>' + (s.nightDone ? '今夜はもう出た' : 'さかなを増やす賭け') + '</small>', { cls: 'act nightb', off: s.nightDone })}${btn('sleep', last ? '<i>🎆</i><b>島びらき祭へ</b><small>結果発表</small>' : '<i>💤</i><b>眠る</b><small>次の日へ</small>', { cls: 'act sleep' })}</section>`}
@@ -167,7 +159,7 @@ ${m.legendUp ? '<p class="note"><b>次の1パックだけ、イベントの効�
 
   function build(S) {
     const s = S.season, live = E.seasonLive(S), can = E.canAct(S);
-    return `<h2>建築</h2><p class="note">${live ? `島レベル ${E.level(s)}・建てると行動ポイントを1使います${E.firstSeason(S) && s.facilities.length < K.first.facility.length ? `<br>🔰 初回シーズンは、${K.first.facility.length}つ目まで割引` : ''}` : 'シーズン中に建てられます。施設はシーズンごとに建て直しですが、一度そろえたセットの効果は残ります。'}</p>${NK.SETS.map(t => {
+    return `<h2>建築</h2><p class="note">${live ? `島レベル ${E.level(s)}「${NK.Island.STAGE[NK.Island.stageOf(s)][1]}」・建てると行動ポイントを1使います${E.firstSeason(S) && s.facilities.length < K.first.facility.length ? `<br>🔰 初回シーズンは、${K.first.facility.length}つ目まで割引` : ''}` : 'シーズン中に建てられます。施設はシーズンごとに建て直しですが、一度そろえたセットの効果は残ります。'}</p>${NK.SETS.map(t => {
       const fs = NK.FACILITIES.filter(f => f.set === t.id), n = live ? fs.filter(f => s.facilities.includes(f.id)).length : 0;
       return `<section class="panel set${S.meta.sets[t.id] ? ' done' : ''}"><h3>${t.name} ${n}/3<small>${S.meta.sets[t.id] ? `${t.desc}（発動中）` : `そろうと ${t.desc}`}</small>${S.meta.sets[t.id] ? '<em class="cert">🎖️開拓の証・ずっと有効</em>' : ''}</h3>${fs.map(f => {
         const has = live && s.facilities.includes(f.id), cost = live && !has ? E.buildCost(S, f.id) : null;
@@ -192,8 +184,9 @@ ${E.firstSeason(S) ? `<p class="note">🔰 初回シーズンだけ：${K.first.
   function result(S) {
     const s = S.season, r = s.result, bonus = `🐟+${r.next.fish} 🐚+${r.next.shells}`;
     const need = r.rank === 'SS' ? '' : { S: `SSまで あと${K.rank.SS - r.score}`, A: `Sまで あと${K.rank.S - r.score}`, B: `Aまで あと${K.rank.A - r.score}`, C: `Bまで あと${K.rank.B - r.score}` }[r.rank];
-    return `<section class="result rank${r.rank}${r.special ? ' special' : ''}"><p class="fes">🎆 島びらき祭 🎆</p>${r.special ? `<div class="nushi">${A.cat('shimanonushi')}<p>しまのぬしが祭りの中央に座ると、島じゅうの灯りがいっせいにともった。</p></div>` : ''}
+    return `<section class="result rank${r.rank}${r.special ? ' special' : ''}"><div class="festtop">${NK.Island.garland()}${NK.Island.fireworks()}<p class="fes">🎆 島びらき祭 🎆</p>${r.special ? `<div class="nushi">${A.cat('shimanonushi')}<p>しまのぬしが祭りの中央に座ると、島じゅうの灯りがいっせいにともった。</p></div>` : ''}
 <div class="rank"><small>ランク</small><b>${r.rank}</b></div><p class="score">評価 <b>${r.score.toLocaleString()}</b>${r.best ? '<em>自己ベスト！</em>' : ''}${need ? `<small>${need}</small>` : ''}</p>
+<section class="scene" id="scene"></section><p class="stname">30日で「${NK.Island.STAGE[NK.Island.stageOf(s)][1]}」になった！</p></div>
 <dl class="kv"><dt>人気</dt><dd>${r.pop.toLocaleString()}</dd><dt>島レベル</dt><dd>${r.level}（施設${r.facilities}・セット${r.sets}）</dd>${r.fest ? `<dt>島びらき評価</dt><dd>+${r.fest}</dd>` : ''}<dt>大発見・伝説</dt><dd>${r.count.big}回・${r.count.legend}回</dd><dt>島ポイント</dt><dd>+${r.points}</dd>${r.dailyShells ? `<dt>今日の島 報酬</dt><dd>🐚+${r.dailyShells}</dd>` : ''}</dl>
 ${r.rebirth ? `<p class="bonus"><b>二周目の島が解放された！</b><br>これからの獲得量がずっと+20%。新エリア「霧の向こうの小島」へ行けるようになります。</p>` : ''}
 ${r.titles.length ? `<p class="bonus">称号を獲得<br>${r.titles.map(id => `<b>🏅${NK.TITLES.find(t => t.id === id).name}</b>`).join('<br>')}</p>` : ''}

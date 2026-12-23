@@ -1,7 +1,7 @@
 /* 画像とプレースホルダ。画像が読めたら上に重ね、読めなければ下の絵（色面＋猫の顔＋名前）がそのまま見える */
 (function (NK) {
   const status = {}; // name -> 'ok' | 'ng'
-  const url = name => NK.CONFIG.assetBase + name + NK.CONFIG.assetExt;
+  const url = name => NK.CONFIG.assetBase + name + (name.startsWith('cut/') ? '.webp' : NK.CONFIG.assetExt); // cut/ は背景を抜いた島用の画像（tools/cut.py）
   const img = name => status[name] === 'ng' ? '' :
     `<img class="as${status[name] === 'ok' ? ' ok' : ''}" src="${url(name)}" alt="" draggable="false" onload="NK.Assets.done(this,'${name}')" onerror="NK.Assets.fail(this,'${name}')">`;
   function done(el, name) { status[name] = 'ok'; el.classList.add('ok'); }
@@ -16,6 +16,8 @@
     const c = NK.CAT[id], dark = opt && opt.dark;
     return `<span class="cat ${NK.RARE[c.rare].css}${dark ? ' dark' : ''}" style="--c:${c.color}">${face(dark ? '#5d6470' : c.color)}<b>${dark ? '？？？' : c.name}</b>${dark ? '' : img('cat_' + id)}</span>`;
   }
+  // 島の上に置く、背景のない絵。読めなければ絵文字のまま
+  const cut = (name, icon) => `<span class="cut"><i>${icon}</i>${img('cut/' + name)}</span>`;
   const facility = (id, dark) => `<span class="facic${dark ? ' dark' : ''}"><i>${NK.FAC[id].icon}</i>${dark ? '' : img('fac_' + id)}</span>`;
   const island = `<svg class="isle" viewBox="0 0 400 220" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
 <ellipse cx="200" cy="182" rx="205" ry="52" fill="#ffffff44"/><ellipse cx="200" cy="176" rx="190" ry="46" fill="#ecd7a7"/>
@@ -26,5 +28,5 @@
     for (const n of names) if (!status[n]) { const i = new Image(); i.onload = () => { status[n] = 'ok'; keep.push(i); }; i.onerror = () => { status[n] = 'ng'; }; i.src = url(n); }
   }
   const keep = [];
-  NK.Assets = { img, preload, done, fail, cat, facility, bg, status };
+  NK.Assets = { cut, img, preload, done, fail, cat, facility, bg, status };
 })(globalThis.NK = globalThis.NK || {});

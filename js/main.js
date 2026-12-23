@@ -27,7 +27,8 @@
     const old = $('scene'); // 猫の歩きが途切れないよう、変化がなければ島の景色は使い回す
     $('view').innerHTML = h;
     const box = $('scene');
-    if (box) { const k = V.sceneKey(S); if (old && k === sceneKey) box.replaceWith(old); else { box.innerHTML = V.scene(S); sceneKey = k; } }
+    if (box) { const k = V.sceneKey(S); if (old && k === sceneKey) box.replaceWith(old); else { box.innerHTML = V.scene(S); sceneKey = k; NK.Island.walk(box, FX.isCalm()); } NK.Island.marks($('scene'), S); }
+    document.body.classList.toggle('fest', !!(s && view === 'home' && NK.Island.isFest(s)));
     document.body.dataset.view = s && s.result && view === 'home' ? 'result' : view;
   }
   function go(v) { view = v; render(); scrollTo(0, 0); }
@@ -129,10 +130,18 @@
   /* ---- 操作 ---- */
   async function doAct(type, arg) {
     if (type === 'fish') return doFish();
-    const r = E.act(S, type, arg); E.checkTitles(S); save();
+    const stage = type === 'build' && NK.Island.stageOf(S.season), r = E.act(S, type, arg); E.checkTitles(S); save();
     open(NK.Stage.show(S, type, arg), 'stagec'); Snd.step(2); setTimeout(() => Snd.step(4), 300);
     await waitTap(FX.isCalm() ? 500 : 900);
-    await showResult(r); resume();
+    await showResult(r); if (type === 'build') await showBuilt(arg, stage); resume();
+  }
+  // 建てたら島へ戻り、施設が置かれる瞬間を見せる。続けてできごとが起きるときは、見せ終わるまで待つ（タップで先へ）
+  async function showBuilt(id, before) {
+    close(); view = 'home'; render(); scrollTo(0, 0);
+    const box = $('scene'), now = NK.Island.stageOf(S.season);
+    if (!FX.isCalm()) { NK.Island.born(box, id); Snd.good(); for (let k = before + 1; k <= now; k++) NK.Island.grow(box, k); if (now > before) FX.confetti('rare'); }
+    if (now > before) toast(`🏝️ 島が「${NK.Island.STAGE[now][1]}」になった！`);
+    if (S.season.queue.length) await waitTap(FX.isCalm() ? 600 : 1100);
   }
   // 漁：カーソルを止めた位置で、さかなが少しふえる。止めた瞬間に結果を決めて保存する
   async function doFish() {
@@ -205,7 +214,7 @@
     closeseason() { E.closeSeason(S); save(); go('home'); },
     share() { const u = /^https?:/.test(location.protocol) ? '&url=' + encodeURIComponent(location.origin + location.pathname) : ''; window.open('https://twitter.com/intent/tweet?text=' + encodeURIComponent(V.shareText(S)) + u, '_blank', 'noopener'); },
     async copy() { try { await navigator.clipboard.writeText(V.shareText(S)); toast('コピーしました'); } catch (e) { open(`<h2>シェア文</h2><textarea readonly rows="4">${V.shareText(S)}</textarea>${V.btn('close', '閉じる')}`); } },
-    toggle(k) { S.settings[k] = !S.settings[k]; if (k === 'sound') { Snd.set(S.settings.sound); toast(S.settings.sound ? '🔊 音をオンにしました' : '🔇 音をオフにしました'); } FX.setCalm(S.settings.calm); save(); render(); if (sheet === 'guide') guide(step); },
+    toggle(k) { S.settings[k] = !S.settings[k]; if (k === 'sound') { Snd.set(S.settings.sound); toast(S.settings.sound ? '🔊 音をオンにしました' : '🔇 音をオフにしました'); } FX.setCalm(S.settings.calm); sceneKey = ''; save(); render(); if (sheet === 'guide') guide(step); },
     reset() { open(`<h2>はじめからやり直す？</h2><p class="center">猫も図鑑もすべて消えます。元には戻せません。</p><div class="foot">${V.btn('close', 'やめる')}${V.btn('doreset', 'すべて消す', { cls: 'btn danger' })}</div>`); },
     doreset() { S = E.newState(Date.now()); S.settings.calm = matchMedia('(prefers-reduced-motion: reduce)').matches; applySettings(); save(); close(); sceneKey = ''; go('home'); resume(); },
     reload() { location.reload(); },
@@ -216,14 +225,14 @@
     await waitTap(); resume();
   }
 
-  const snap = () => { const s = S.season; return s && !s.result ? { seed: s.seed, built: s.facilities.length, n: { fish: s.fish, shell: S.meta.shells, wood: s.wood, stone: s.stone, cloth: s.cloth, score: E.score(s) } } : null; };
+  const snap = () => { const s = S.season; return s && !s.result ? { seed: s.seed, n: { fish: s.fish, shell: S.meta.shells, wood: s.wood, stone: s.stone, cloth: s.cloth, score: E.score(s) } } : null; };
   function land(a) { // 操作の前後を比べて、増減を画面に出す
     const b = snap(); if (!a || !b || a.seed !== b.seed) return;
     FX.land(a.n, b.n);
-    if (b.built > a.built && !FX.isCalm()) { const l = document.querySelectorAll('#scene .spot'); if (l.length) l[l.length - 1].classList.add('born'); }
   }
   document.addEventListener('pointerdown', ev => { if (onDown && ev.target.closest('#modal')) onDown(); }, { passive: true });
   document.addEventListener('click', async ev => {
+    if (onTap && $('modal').hidden) return onTap(); // 建った瞬間を見せているあいだ
     const b = ev.target.closest('[data-act]');
     if (!b && onTap && ev.target.closest('#modal')) return onTap(); // 演出中・結果のあとは、どこをタップしてもよい
     if (!b || b.disabled) return;
@@ -259,5 +268,5 @@
   NK.debug = () => S; // 検証用
   render(); resume();
   const own = () => Object.keys(S.meta.cats).map(id => 'cat_' + id);
-  A.preload(['bg_day', 'bg_sunset', 'bg_night', ...own(), ...NK.FACILITIES.map(f => 'fac_' + f.id)]);
+  A.preload(['bg_day', 'bg_sunset', 'bg_night', ...own(), ...NK.FACILITIES.flatMap(f => ['fac_' + f.id, 'cut/fac_' + f.id])]);
 })(globalThis.NK = globalThis.NK || {});
