@@ -3,7 +3,7 @@
   const E = NK.Engine, V = NK.Views, A = NK.Assets, Snd = NK.Sound, FX = NK.FX;
   const $ = id => document.getElementById(id), sleep = ms => new Promise(r => setTimeout(r, ms));
   const loaded = NK.Save.load(storage(), Date.now());
-  let S = loaded.state, view = 'home', tab = 'cat', sel = [], daily = false, busy = false, locked = false, saveOk = true, sheet = null, onTap = null, sceneKey = '';
+  let S = loaded.state, view = 'home', tab = 'cat', sel = [], daily = false, busy = false, locked = false, saveOk = true, sheet = null, onTap = null, onDown = null, sceneKey = '';
 
   function storage() { try { return window.localStorage; } catch (e) { return { getItem() { throw e; }, setItem() { throw e; }, removeItem() { } }; } }
   function save() {
@@ -38,7 +38,12 @@
     const f = m.querySelector('button:not([disabled])'); if (f) f.focus({ preventScroll: true });
   }
   function close() { $('modal').hidden = true; $('modal').innerHTML = ''; sheet = null; onTap = null; $('app').inert = false; }
-  const waitTap = () => new Promise(r => { onTap = () => { onTap = null; r(); }; });
+  // 画面のどこかがタップされるまで待つ。ms を渡すと、その時間で先へ進む（演出のスキップ）。直前の操作のタップを拾わないよう、出てすぐは受け付けない
+  const waitTap = (ms, guard) => new Promise(r => {
+    let ready = false, t; setTimeout(() => { ready = true; }, guard || 200);
+    const f = () => { if (ready) end(true); }, end = v => { if (onTap !== f) return; onTap = null; clearTimeout(t); r(v); };
+    onTap = f; if (ms != null) t = setTimeout(() => end(false), ms);
+  });
 
   // やりかけのもの（放置報酬・開封待ち・イベント・強化・夜の漁）があれば続きを出す
   function resume() {
@@ -62,7 +67,7 @@
   /* ---- 結果開封 ---- */
   async function flip(front, rare, combo, label) { // 0.6秒ためてから裏返す
     open(`<div class="flip" id="flip"><div class="back"><span>🐾</span><small>${label}</small></div><div class="front ${rare}">${front}</div></div><p class="tapto" id="tapto"></p>`, 'reveal');
-    Snd.wait(); await sleep(600);
+    Snd.wait(); await waitTap(600);
     $('flip').classList.add('open'); Snd.reveal(rare, combo); FX.impact(rare); countUp();
   }
   function countUp() { // 数字ポップ
@@ -71,28 +76,30 @@
       const t0 = performance.now(), f = t => { const k = Math.min(1, (t - t0) / 350); b.textContent = '+' + Math.round(to * k); if (k < 1 && b.isConnected) requestAnimationFrame(f); }; requestAnimationFrame(f);
     });
   }
-  async function endFlip() { $('tapto').innerHTML = V.btn('tap', 'つづける'); $('tapto').firstChild.focus({ preventScroll: true }); await waitTap(); }
+  async function endFlip(near) { $('tapto').innerHTML = V.btn('tap', 'つづける') + (near ? V.near(S) : ''); $('tapto').firstChild.focus({ preventScroll: true }); await waitTap(); }
   const loveLines = l => (l || []).map(x => `<li>${NK.CAT[x.id].name} 好感度 ${x.add >= 0 ? '+' : ''}${x.add}${x.max ? ' <b>MAX！なかよしスキル解放</b>' : ''}</li>`).join('');
 
   async function showResult(r) {
     const name = { fish: '漁', explore: '探索', service: '接客', build: '建築', play: '猫と遊ぶ' }[r.type], big = r.chain;
     const head = r.facility ? `<p class="rar">${NK.FAC[r.facility].name}が完成！</p>${A.facility(r.facility)}` : r.type === 'play' ? `<p class="rar">なかよし</p><div class="mid">${A.cat(r.love[0].id)}</div>` : `<p class="rar">${V.RES[r.rare]}</p>`;
+    if (r.timing) r.notes.unshift(NK.Stage.LABEL[r.timing]);
     const set = r.setDone && NK.SETS.find(t => t.id === r.setDone);
     await flip(`<small>${name}</small>${head}<div class="amts">${V.amounts(r.gain)}</div><ul class="notes">${r.notes.map(n => `<li>${n}</li>`).join('')}${loveLines(r.love)}${set ? `<li class="setfx">${set.name}がそろった！ ${set.desc}${r.setNew ? '<br>🎖️開拓の証を獲得（次のシーズンからもずっと有効）' : ''}</li>` : ''}</ul>${r.combo > 1 ? `<p class="combo">コンボ ${r.combo}</p>` : ''}<div id="chain"></div>`,
       r.rare || (set ? 'big' : 'normal'), r.combo || 1, name);
     if (big) {
-      for (let i = 0; i < r.chain.length; i++) {
-        await sleep(380); Snd.step(r.combo + 2 + i);
+      const gap = Math.min(380, 1200 / r.chain.length); let skip = false;
+      for (let i = 0; i < r.chain.length; i++) { // 連鎖が長くても全部で1.2秒まで。タップで残りをまとめて出す
+        if (!skip) skip = await waitTap(gap, 60); Snd.step(r.combo + 2 + i);
         $('chain').insertAdjacentHTML('beforeend', `<div class="link"><b>${i + 1}連鎖</b>${V.amounts(r.chain[i])}</div>`);
       }
-      await sleep(450); Snd.good(); FX.confetti('big');
+      if (!skip) await waitTap(300, 60); Snd.good(); FX.confetti('big');
       $('chain').insertAdjacentHTML('beforeend', `<div class="link jackp"><b>🌊 伝説の魚群 放出！</b><span class="amt">🐟<b>+${r.jackpot}</b></span></div>`);
-    } else await sleep(250);
-    await endFlip();
+    }
+    await endFlip(true);
   }
   async function showEvent(r) {
     await flip(`<p class="rar">${r.good ? '好結果！' : '結果'}</p><p class="scenario">${r.text}</p><div class="amts">${V.amounts(r.gain)}</div><ul class="notes">${r.notes.map(n => `<li>${n}</li>`).join('')}${loveLines(r.love)}</ul>`, r.good ? 'rare' : 'normal', 1, 'どうなる？');
-    await sleep(250); await endFlip();
+    await endFlip();
   }
 
   /* ---- パック開封 ---- */
@@ -120,7 +127,30 @@
   }
 
   /* ---- 操作 ---- */
-  async function doAct(type, arg) { const r = E.act(S, type, arg); NK.Engine.checkTitles(S); save(); await showResult(r); resume(); }
+  async function doAct(type, arg) {
+    if (type === 'fish') return doFish();
+    const r = E.act(S, type, arg); E.checkTitles(S); save();
+    open(NK.Stage.show(S, type, arg), 'stagec'); Snd.step(2); setTimeout(() => Snd.step(4), 300);
+    await waitTap(FX.isCalm() ? 500 : 900);
+    await showResult(r); resume();
+  }
+  // 漁：カーソルを止めた位置で、さかなが少しふえる。止めた瞬間に結果を決めて保存する
+  async function doFish() {
+    if (!E.canAct(S)) throw new Error('いまは行動できない');
+    const first = S.meta.stats.casts === 0, center = .3 + Math.random() * .4, half = FX.isCalm() ? 1300 : 800;
+    open(NK.Stage.fish(S, center, first), 'stagec');
+    const t0 = performance.now(), cur = $('cursor'); let stopped = null;
+    const pos = () => NK.Stage.cursor((stopped == null ? performance.now() : stopped) - t0, half);
+    const draw = () => { if (!cur.isConnected) return; cur.style.left = pos() * 100 + '%'; if (stopped == null) requestAnimationFrame(draw); }; draw();
+    onDown = () => { if (stopped == null && performance.now() - t0 > 150) { stopped = performance.now(); if (onTap) onTap(); } }; // 指を離すまで待たず、触れた瞬間の位置で決める
+    const tapped = await waitTap(first ? null : 1700, 150); // はじめての1回だけは、止めるまで待つ
+    onDown = null; const manual = tapped || stopped != null; if (stopped == null) stopped = performance.now(); cur.style.left = pos() * 100 + '%';
+    const hit = manual ? NK.Stage.judge(pos(), center) : null, r = E.act(S, 'fish', null, hit); E.checkTitles(S); save();
+    $('castmsg').textContent = NK.Stage.LABEL[hit || 'none']; document.querySelector('.stagec').classList.add('stopped', hit || 'none');
+    if (hit === 'perfect') { Snd.good(); FX.confetti('rare'); } else Snd.step(hit ? 5 : 1);
+    await waitTap(350, 250);
+    await showResult(r); resume();
+  }
   async function dayEnd() {
     const r = E.endDay(S); save();
     if (r) { close(); view = 'home'; render(); scrollTo(0, 0); const top = r.rank[0] === 'S'; Snd.reveal(top ? 'legend' : r.rank === 'C' ? 'rare' : 'big', 1); FX.impact(r.special || top ? 'legend' : r.rank === 'C' ? 'rare' : 'big'); if (r.special || r.rank === 'SS') setTimeout(() => FX.confetti('legend'), 900); return; }
@@ -186,13 +216,22 @@
     await waitTap(); resume();
   }
 
+  const snap = () => { const s = S.season; return s && !s.result ? { seed: s.seed, built: s.facilities.length, n: { fish: s.fish, shell: S.meta.shells, wood: s.wood, stone: s.stone, cloth: s.cloth, score: E.score(s) } } : null; };
+  function land(a) { // 操作の前後を比べて、増減を画面に出す
+    const b = snap(); if (!a || !b || a.seed !== b.seed) return;
+    FX.land(a.n, b.n);
+    if (b.built > a.built && !FX.isCalm()) { const l = document.querySelectorAll('#scene .spot'); if (l.length) l[l.length - 1].classList.add('born'); }
+  }
+  document.addEventListener('pointerdown', ev => { if (onDown && ev.target.closest('#modal')) onDown(); }, { passive: true });
   document.addEventListener('click', async ev => {
-    const b = ev.target.closest('[data-act]'); if (!b || b.disabled) return;
+    const b = ev.target.closest('[data-act]');
+    if (!b && onTap && ev.target.closest('#modal')) return onTap(); // 演出中・結果のあとは、どこをタップしてもよい
+    if (!b || b.disabled) return;
     if (b.dataset.act === 'tap') { Snd.tap(); if (onTap) onTap(); return; }
     if (busy) return;
     if (locked && b.dataset.act !== 'reload') return;
-    busy = true; Snd.tap();
-    try { await ACT[b.dataset.act](b.dataset.arg); } catch (e) { console.error(e); toast('うまくいきませんでした。もう一度どうぞ'); resume(); } finally { busy = false; }
+    busy = true; Snd.tap(); const before = snap();
+    try { await ACT[b.dataset.act](b.dataset.arg); } catch (e) { console.error(e); toast('うまくいきませんでした。もう一度どうぞ'); resume(); } finally { busy = false; land(before); }
   });
   // どこをタップしても音を有効にする。理由は sound.js の unlock を参照（pointerdown では iPhone で鳴らない）
   for (const t of ['touchend', 'click', 'keydown']) document.addEventListener(t, Snd.unlock, { capture: true, passive: true });

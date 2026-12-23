@@ -31,5 +31,21 @@
     try { navigator.vibrate && navigator.vibrate(rare === 'legend' ? [60, 60, 120] : 60); } catch (e) { /* 非対応 */ }
   }
   function storm() { if (!calm) { replay(document.getElementById('modal'), 'shake'); try { navigator.vibrate && navigator.vibrate(120); } catch (e) { /* 非対応 */ } } }
-  NK.FX = { impact, storm, confetti, setCalm: v => { calm = v; document.body.classList.toggle('calm', v); } };
+  /* 増えた分のアイコンが上のカウンタへ飛び、数字が動く。操作は止めない。before/after は {名前: 数} */
+  const ICON = { fish: '🐟', shell: '🐚', wood: '🪵', stone: '🪨', cloth: '🧵', score: '💗' };
+  function land(before, after) {
+    for (const k in after) {
+      const d = after[k] - before[k], el = document.querySelector(`[data-k="${k}"]`); if (!d || !el) continue;
+      const box = el.getBoundingClientRect(), fly = d > 0 && !calm;
+      if (fly) for (let i = 0, n = Math.min(7, Math.max(2, Math.ceil(d / (k === 'fish' || k === 'score' ? 12 : 1)))); i < n; i++) {
+        const e = document.createElement('i'), x = innerWidth / 2 + (Math.random() - .5) * 150, y = innerHeight * .5 + (Math.random() - .5) * 90; e.textContent = ICON[k]; document.getElementById('fly').append(e);
+        e.animate([{ transform: `translate(${x}px,${y}px) scale(.4)`, opacity: 0 }, { transform: `translate(${x}px,${y - 26}px) scale(1.25)`, opacity: 1, offset: .3 }, { transform: `translate(${box.left + box.width / 2 - 10}px,${box.top - 4}px) scale(.6)`, opacity: .9 }], { duration: 620, delay: i * 45, easing: 'ease-in', fill: 'both' }).onfinish = () => e.remove();
+      }
+      el.textContent = before[k].toLocaleString();
+      const t0 = performance.now() + (fly ? 380 : 0), step = t => { if (!el.isConnected) return; const r = Math.max(0, Math.min(1, (t - t0) / 420)); el.textContent = Math.round(before[k] + d * r).toLocaleString(); if (r < 1) requestAnimationFrame(step); };
+      requestAnimationFrame(step);
+      if (!calm) { el.style.animationDelay = fly ? '.45s' : '0s'; replay(el, d > 0 ? 'bump' : 'dip'); }
+    }
+  }
+  NK.FX = { land, isCalm: () => calm,  impact, storm, confetti, setCalm: v => { calm = v; document.body.classList.toggle('calm', v); } };
 })(globalThis.NK = globalThis.NK || {});

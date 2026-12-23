@@ -15,7 +15,7 @@
         gacha: { since5: 0, sinceL: 0 }, legendUp: 0, packRng: R.hash('pack-' + seed), pendingPack: null,
         events: {}, facilities: {}, sets: {}, startFacilities: [], startPick: null, titles: [], guided: false, dailyDone: '',
         ranks: { SS: 0, S: 0, A: 0, B: 0, C: 0 }, nextBonus: { fish: 0, shells: 0 }, stashFish: 0,
-        stats: { packs: 0, seasons: 0, bestScore: 0, bestNight: 0, jackpots: 0 },
+        stats: { packs: 0, seasons: 0, bestScore: 0, bestNight: 0, jackpots: 0, casts: 0, perfects: 0 },
       },
       season: null,
       settings: { sound: true, calm: false },
@@ -81,7 +81,7 @@
       fish: K.start.fish + b.fish + m.stashFish, wood: K.start.wood, stone: K.start.stone, cloth: K.start.cloth,
       pop: 0, fest: 0, jackpot: K.jackpot.start, facilities: [], upgrades: [], staff: 0, serviceFish: 0,
       explores: 0, seen: [], queue: [], requestDone: false, nightDone: false,
-      buff: { exploreNext: 1, serviceNext: 1, nightMul: 1, buildOff: 0 }, combo: 0,
+      buff: { exploreNext: 1, serviceNext: 1, nightMul: 1, buildOff: 0 }, combo: 0, dry: 0, // dry: 中くらいの報酬（パック・建設・大発見）が無いまま続いた行動の数
       count: { rare: 0, big: 0, legend: 0 }, result: null,
     };
     m.nextBonus = { fish: 0, shells: 0 }; m.stashFish = 0;
@@ -123,13 +123,17 @@
 
   function addJackpot(S, v) { v = Math.round(v * mods(S).jackpot); S.season.jackpot += v; return v; }
 
+  // 初回シーズンの間だけ true（結果発表で seasons が増えると終わる）
+  const firstSeason = S => S.meta.stats.seasons === 0;
+
   /* ---- 結果のレアリティ ---- */
   function rates(S) {
-    const r = K.result, big = r.big + mods(S).luck;
+    const r = K.result, s = S.season, big = r.big + mods(S).luck + (s && firstSeason(S) && s.day <= K.first.luckDays ? K.first.luck : 0);
     return { legend: r.legend, big, rare: r.rare, normal: 1 - r.legend - big - r.rare };
   }
   function roll(S, rnd) {
     const r = rates(S), x = rnd();
+    if (x >= r.legend && firstSeason(S) && K.first.drought && S.season.dry >= K.first.drought) return 'big'; // 初回シーズンだけの救済
     return x < r.legend ? 'legend' : x < r.legend + r.big ? 'big' : x < r.legend + r.big + r.rare ? 'rare' : 'normal';
   }
   function afterRoll(S, res, rnd) { // 大発見：貝・素材の連鎖・魚群の放出。通常：魚群の積立
@@ -156,21 +160,26 @@
   function buildCost(S, id) {
     const s = S.season, m = mods(S), f = NK.FAC[id], n = s.facilities.length, k = K.facility;
     const cut = x => 1 - Math.min(k.discountCap, x);
-    const c = { fish: Math.round((k.fishBase + k.fishStep * n) * cut(m.build + s.buff.buildOff)) };
-    const total = (k.matBase + k.matStep * n) * cut(m.mat + s.buff.buildOff);
+    const early = firstSeason(S) && K.first.facility[n] || 1; // 初回シーズンの最初の数軒は安い
+    const c = { fish: Math.round(early * (k.fishBase + k.fishStep * n) * cut(m.build + s.buff.buildOff)) };
+    const total = early * (k.matBase + k.matStep * n) * cut(m.mat + s.buff.buildOff);
     for (const t in f.need) c[t] = Math.max(1, Math.round(total * f.need[t]));
     return c;
   }
   const shortage = (S, cost) => { const o = {}; for (const k in cost) if (S.season[k] < cost[k]) o[k] = cost[k] - S.season[k]; return o; };
   const affordable = (S, cost) => !Object.keys(shortage(S, cost)).length;
 
-  function act(S, type, arg) {
+  // timing: 漁のタイミングバーの結果（'perfect' | 'good' | なし）。乱数は使わないので、レアリティの出かたは変わらない
+  function act(S, type, arg, timing) {
     if (!canAct(S)) throw new Error('いまは行動できない');
     const s = S.season, m = mods(S), rnd = R.stream(s, 'rng'), wx = today(s).weather;
     const res = { type, gain: {}, notes: [] };
     if (type === 'fish') {
       res.rare = roll(S, rnd);
-      res.gain = gain(S, { fish: K.fish.base * (1 + m.fish) * (wx.fish || 1) * K.result.mult[res.rare] });
+      const hit = timing === 'perfect' || timing === 'good' ? timing : null;
+      S.meta.stats.casts++; if (hit === 'perfect') S.meta.stats.perfects++;
+      res.timing = hit;
+      res.gain = gain(S, { fish: K.fish.base * (hit ? K.cast[hit] : 1) * (1 + m.fish) * (wx.fish || 1) * K.result.mult[res.rare] });
     } else if (type === 'explore') {
       const a = areas(S).find(x => x.id === arg);
       if (!a || !a.open) throw new Error('未発見のエリア');
@@ -213,6 +222,7 @@
     } else throw new Error('不明な行動: ' + type);
     s.ap--;
     if (res.rare) afterRoll(S, res, rnd);
+    s.dry = type === 'build' || res.rare === 'big' || res.rare === 'legend' ? 0 : s.dry + 1;
     if ((type === 'explore' || type === 'service' || type === 'build') && rnd() < K.event.chance) queueEvent(S, rnd);
     return res;
   }
@@ -362,12 +372,13 @@
 
   /* ---- パック・島ポイント ---- */
   const seasonLive = S => !!(S.season && !S.season.result);
-  const packPrice = S => ({ fish: K.pack.fish, shells: S.meta.stats.packs ? K.pack.shells : K.pack.firstShells });
+  const packPrice = S => firstSeason(S) ? { fish: K.first.packFish, shells: K.first.packShells } : { fish: K.pack.fish, shells: S.meta.stats.packs ? K.pack.shells : K.pack.firstShells };
   function buyPack(S, pay) {
     const p = packPrice(S);
     if (S.meta.pendingPack) throw new Error('開封待ちのパックがある');
     if (pay === 'fish') { if (!seasonLive(S) || S.season.fish < p.fish) throw new Error('さかなが足りない'); S.season.fish -= p.fish; }
     else { if (S.meta.shells < p.shells) throw new Error('貝が足りない'); S.meta.shells -= p.shells; }
+    if (S.season) S.season.dry = 0;
     const cards = NK.Gacha.open(S.meta);
     S.meta.pendingPack = { cards, opened: [] };
     return cards;
@@ -432,7 +443,8 @@
     const g = goals(S)[0], end = s.day >= K.season.days - 2;
     if (!g.done && !Object.keys(g.lack).length) return { kind: 'build', id: g.id };
     if (shells) return { kind: 'packShell' };
-    if ((g.done || end) && s.fish >= K.pack.fish) return { kind: 'packFish' };
+    const price = packPrice(S).fish; // 次の施設の分を残しても買えるなら、パックをすすめる
+    if (s.fish >= price + (g.done || end ? 0 : buildCost(S, g.id).fish)) return { kind: 'packFish' };
     if (s.buff.serviceNext > 1) return { kind: 'serviceNext', mul: s.buff.serviceNext };
     if (s.buff.exploreNext > 1 && !end) return { kind: 'exploreNext', mul: s.buff.exploreNext };
     if (matches(S).length && !s.requestDone) return { kind: 'request' };
@@ -444,6 +456,6 @@
   NK.Engine = {
     newState, mods, catPower, nightGrow, lossRate, rareRate, packPrice, startSeason, makeEnv, today, matches, rates, canAct, act, areas, buildCost, shortage, affordable,
     canChoose, chooseEvent, startNight, castNight, stopNight, nightMax, stormRate, nightValue, endDay, reroll, rerollCost, pickUpgrade,
-    level, score, rankOf, doneSets, checkTitles, closeSeason, seasonLive, buyPack, unlockStart, accrueIdle, idleReward, claimIdle, goals, goal, hint,
+    level, score, rankOf, doneSets, checkTitles, closeSeason, seasonLive, buyPack, unlockStart, accrueIdle, idleReward, claimIdle, goals, goal, hint, firstSeason,
   };
 })(globalThis.NK = globalThis.NK || {});

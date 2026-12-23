@@ -22,6 +22,16 @@
     },
     chain: { base: 0.35, cap: 0.9, max: 8, mat: 2 },                  // 【仮】大発見時の素材連鎖
 
+    // 初回シーズンだけの後押し。2シーズン目からは通常に戻る
+    first: {
+      packFish: 400, packShells: 10,                                  // 【仮】パックの値段（通常は750・15）
+      facility: [0.5, 0.7, 0.85],                                     // 【仮】1〜3つ目の施設の費用（4つ目からは通常）
+      luck: 0.03, luckDays: 10,                                       // 【仮】10日目まで大発見率 +3ポイント
+      drought: 10,                                                    // 【仮】パック・建設・大発見がこの回数の行動で1つも無ければ、次の漁・探索・接客は大発見
+    },
+    // 漁のタイミングバー。外しても減らない
+    cast: { perfect: 1.2, good: 1.05, perfectWidth: 0.14, goodWidth: 0.4 }, // 【仮】さかなの倍率と、当たりの幅（バー全体を1とする）
+
     fish: { base: 34 },                                               // 【仮】
     explore: { base: 5 },                                             // 【仮】
     service: { pop: 12, fish: 8, requestMult: 1.5, requestShell: 1 },// 【仮】
